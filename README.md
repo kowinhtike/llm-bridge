@@ -10,6 +10,11 @@ browser page ──► http://127.0.0.1:8787/p/xkiro/v1/chat/completions ──�
 
 dependency မရှိဘူး။ Node 18 ပဲ လိုတယ်။
 
+```sh
+git clone https://github.com/kowinhtike/llm-bridge   # private
+cd llm-bridge && node server.mjs
+```
+
 **စာရွက်စာတမ်း**
 
 | ဖိုင် | ဘာအတွက် |
