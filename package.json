@@ -1,0 +1,15 @@
+{
+  "name": "llm-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local bridge for LLM APIs that refuse browser origins. Configure once, paste one URL into your app.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "lan": "node server.mjs --host 0.0.0.0"
+  }
+}

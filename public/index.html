@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>llm-bridge</title>
+<style>
+  :root {
+    --bg: #0a0f14;
+    --panel: #111a22;
+    --line: #1d2b36;
+    --line2: #2a3d4c;
+    --text: #e6f1f7;
+    --dim: #8aa3b4;
+    --accent: #67e8f9;
+    --ok: #4ade80;
+    --bad: #f87171;
+    --mm: "Noto Sans Myanmar", "Padauk", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 16px 60px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.6 var(--mm);
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 19px; margin: 0 0 4px; letter-spacing: 0.01em; }
+  h1 span { color: var(--accent); }
+  .lede { color: var(--dim); font-size: 12.5px; margin: 0 0 18px; }
+  .lede code { font-family: var(--mono); font-size: 11.5px; color: var(--accent); }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 14px; margin-bottom: 12px;
+  }
+  .card header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+  .card h2 { font-size: 14.5px; margin: 0; }
+  .card .note { color: var(--dim); font-size: 12px; margin: 0 0 10px; }
+
+  label { display: block; margin-bottom: 9px; }
+  label > span { display: block; font-size: 11.5px; color: var(--dim); margin-bottom: 4px; }
+  input {
+    width: 100%; height: 38px; padding: 0 10px;
+    background: #0b131a; color: var(--text);
+    border: 1px solid var(--line); border-radius: 9px;
+    font: 12.5px var(--mono);
+  }
+  input:focus { outline: none; border-color: rgba(103, 232, 249, 0.45); }
+
+  .actions { display: flex; gap: 8px; margin: 4px 0 10px; }
+  button {
+    flex: 1; height: 36px; border-radius: 9px; cursor: pointer;
+    background: #0d1620; color: var(--dim);
+    border: 1px solid var(--line); font: 12px var(--mm);
+  }
+  button:hover { color: var(--accent); border-color: var(--line2); }
+  button.primary { color: var(--accent); border-color: rgba(103, 232, 249, 0.35); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.wide { flex: 0 0 92px; }
+
+  .paste {
+    display: flex; align-items: center; gap: 8px;
+    background: #0b131a; border: 1px dashed var(--line2);
+    border-radius: 9px; padding: 7px 9px;
+  }
+  .paste code {
+    flex: 1; font-family: var(--mono); font-size: 11.5px;
+    color: var(--accent); overflow-x: auto; white-space: nowrap;
+  }
+  .paste button { flex: none; width: 78px; height: 28px; }
+
+  .status { font-size: 11.5px; margin-top: 8px; min-height: 17px; }
+  .status.ok { color: var(--ok); }
+  .status.bad { color: var(--bad); }
+  .status.busy { color: var(--dim); }
+
+  .foot { color: var(--dim); font-size: 11.5px; margin-top: 22px; line-height: 1.7; }
+  .foot code { font-family: var(--mono); color: var(--accent); font-size: 11px; }
+  .warn { color: #fbbf24; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>llm-<span>bridge</span></h1>
+  <p class="lede">
+    browser က ခေါ်လို့မရတဲ့ LLM API တွေအတွက် ဒေသတွင်း တံတား။
+    key ကို ဒီစက်ထဲက <code>config.json</code> မှာပဲ သိမ်းတယ် — ဘယ်သူ့ဆီမှ မပို့ဘူး။
+  </p>
+
+  <div id="cards"></div>
+
+  <p class="foot">
+    Poe Poe ဒါမှမဟုတ် တခြား app မှာ base URL ကို ဒီကနေ copy ကူးပြီး ထည့်ပါ။
+    app က <code>/chat/completions</code> ကို သူ့အလိုလို ဆက်ထည့်တယ်။
+    <br />
+    <span class="warn">သတိ</span> — ဒီ server ကို ဖွင့်ထားသရွေ့ ကိုယ့် key နဲ့ အလုပ်လုပ်နေတယ်။
+    မသုံးတဲ့အခါ ပိတ်ထားပါ။
+  </p>
+</div>
+
+<script type="module">
+const el = (tag, props = {}, kids = []) => {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const kid of [].concat(kids)) node.append(kid);
+  return node;
+};
+
+let cfg = null;
+let base = location.origin;
+
+/** The URL to paste into a client. `/v1` is part of it, not of the preset. */
+function pasteUrl(id) {
+  const root = cfg.loopback ? base : `${base}/t/${cfg.token}`;
+  return `${root}/p/${id}/v1`;
+}
+
+/**
+ * Copy, including where `navigator.clipboard` refuses.
+ *
+ * It needs a secure context: `http://localhost` counts, a LAN IP over plain http
+ * does not — and the LAN is the whole reason `--host 0.0.0.0` exists. A copy
+ * button that silently does nothing there is worse than no button.
+ */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const scratch = el('textarea', { value: text });
+    scratch.setAttribute('readonly', '');
+    scratch.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+    document.body.append(scratch);
+    scratch.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    scratch.remove();
+    return ok;
+  }
+}
+
+function card(id, preset) {
+  const saved = cfg.providers[id] || { origin: preset.origin, hasKey: false };
+  const status = el('div', { className: 'status' });
+
+  const origin = el('input', {
+    type: 'url',
+    value: saved.origin || preset.origin || '',
+    placeholder: 'https://api.example.com',
+    spellcheck: false,
+    autocomplete: 'off',
+  });
+  const key = el('input', {
+    type: 'password',
+    placeholder: saved.hasKey ? `သိမ်းထားပြီး (${saved.keyTail}) — အသစ်ထည့်ရင် အစားထိုးမယ်` : preset.keyHint || 'key (မလိုရင် ဗလာ)',
+    spellcheck: false,
+    autocomplete: 'off',
+  });
+
+  const save = el('button', { className: 'primary', textContent: 'သိမ်း' });
+  const test = el('button', { textContent: 'စမ်း' });
+  // The only way to erase a key, because an empty box means "keep it".
+  const clear = el('button', { className: 'wide', textContent: 'key ဖျက်' });
+  // `key ပြ / ကော်ပီ` — the key is stored in config.json and never rendered into
+  // the page, so copying it is an explicit request to `GET /api/key`, which only
+  // answers on loopback and never in `--public` mode. No `wide` class: that is a
+  // fixed 92 px, which leaves a lonely button stuck to the left of its own row.
+  const copyKey = el('button', { textContent: 'key ကော်ပီ ကူး' });
+  const copy = el('button', { textContent: 'copy' });
+  const code = el('code', { textContent: pasteUrl(id) });
+
+  const show = (msg, kind = '') => {
+    status.textContent = msg;
+    status.className = `status ${kind}`;
+  };
+
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    show('သိမ်းနေတယ် …', 'busy');
+    try {
+      const response = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // An empty key field means "leave what is stored alone", not "erase it":
+        // the field shows a placeholder, never the key, so an empty box is the
+        // normal state even when a key exists.
+        // `null` keeps the stored key; the box is empty whenever a key exists
+        // because it is never rendered back into the page.
+        body: JSON.stringify({
+          id,
+          origin: origin.value.trim(),
+          key: key.value.trim() || null,
+        }),
+      });
+      const next = await response.json();
+      if (!response.ok) throw new Error(next?.error?.message || `HTTP ${response.status}`);
+      cfg = next;
+      key.value = '';
+      const entry = cfg.providers[id];
+      key.placeholder = entry?.hasKey
+        ? `သိမ်းထားပြီး (${entry.keyTail})`
+        : preset.keyHint || 'key (မလိုရင် ဗလာ)';
+      show('သိမ်းပြီးပါပြီ။', 'ok');
+    } catch (error) {
+      show(`မသိမ်းနိုင်ပါ — ${error.message}`, 'bad');
+    } finally {
+      save.disabled = false;
+    }
+  });
+
+  test.addEventListener('click', async () => {
+    test.disabled = true;
+    show('စမ်းနေတယ် …', 'busy');
+    try {
+      const response = await fetch(`/api/test?id=${encodeURIComponent(id)}`, { method: 'POST' });
+      const result = await response.json();
+      if (result.ok) {
+        show(`ရပါတယ် — HTTP ${result.status}${result.count != null ? `, မော်ဒယ် ${result.count} ခု` : ''} · ${result.ms}ms`, 'ok');
+      } else {
+        show(`မရပါ — ${result.status ? `HTTP ${result.status} ` : ''}${result.detail || result.error || ''}`.trim(), 'bad');
+      }
+    } catch (error) {
+      show(`မရပါ — ${error.message}`, 'bad');
+    } finally {
+      test.disabled = false;
+    }
+  });
+
+  clear.addEventListener('click', async () => {
+    clear.disabled = true;
+    try {
+      const response = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, origin: origin.value.trim(), key: '' }),
+      });
+      const next = await response.json();
+      if (!response.ok) throw new Error(next?.error?.message || `HTTP ${response.status}`);
+      cfg = next;
+      key.value = '';
+      key.placeholder = preset.keyHint || 'key (မလိုရင် ဗလာ)';
+      show('key ဖျက်ပြီးပါပြီ။', 'ok');
+    } catch (error) {
+      show(`မဖျက်နိုင်ပါ — ${error.message}`, 'bad');
+    } finally {
+      clear.disabled = false;
+    }
+  });
+
+  copyKey.addEventListener('click', async () => {
+    copyKey.disabled = true;
+    try {
+      const response = await fetch(`/api/key?id=${encodeURIComponent(id)}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body?.error?.message || `HTTP ${response.status}`);
+      const ok = await copyText(body.key);
+      if (!ok) throw new Error('clipboard ကို ရောက်မသွားပါ — https ဒါမှမဟုတ် localhost ကနေ ဖွင့်ပါ');
+      copyKey.textContent = '✓ ကော်ပီ ရပြီ';
+      show(`key (${body.key.length} လုံး) ကို clipboard ထဲ ကူးပြီးပါပြီ။`, 'ok');
+      setTimeout(() => { copyKey.textContent = 'key ကော်ပီ ကူး'; }, 1600);
+    } catch (error) {
+      show(`key မကူးနိုင်ပါ — ${error.message}`, 'bad');
+    } finally {
+      copyKey.disabled = false;
+    }
+  });
+
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(pasteUrl(id));
+      copy.textContent = '✓';
+      setTimeout(() => { copy.textContent = 'copy'; }, 1200);
+    } catch {
+      // Clipboard needs a secure context; http://localhost counts, a LAN IP over
+      // plain http does not. Selecting the text is the honest fallback.
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  });
+
+  return el('section', { className: 'card' }, [
+    el('header', {}, [el('h2', { textContent: preset.label })]),
+    el('p', { className: 'note', textContent: preset.note }),
+    el('label', {}, [el('span', { textContent: 'Upstream origin' }), origin]),
+    el('label', {}, [
+      el('span', {
+        textContent: preset.keyHint
+          ? `API key${preset.keyUrl ? ` — ${preset.keyUrl}` : ''}`
+          : 'API key (မလိုရင် ဗလာ)',
+      }),
+      key,
+    ]),
+    el('div', { className: 'actions' }, [save, test, clear]),
+    el('div', { className: 'actions' }, [copyKey]),
+    el('div', { className: 'paste' }, [code, copy]),
+    status,
+  ]);
+}
+
+async function boot() {
+  const response = await fetch('/api/config');
+  cfg = await response.json();
+  const cards = document.getElementById('cards');
+  cards.replaceChildren(...Object.entries(cfg.presets).map(([id, preset]) => card(id, preset)));
+  if (!cfg.loopback) {
+    const note = el('p', { className: 'note' });
+    note.innerHTML = `LAN ကနေ သုံးရင် token ပါတဲ့ URL ကို သုံးပါ — <code>${base}/t/${cfg.token}/p/&lt;id&gt;/v1</code>`;
+    cards.prepend(note);
+  }
+}
+
+boot();
+</script>
+</body>
+</html>
